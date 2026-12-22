@@ -39,6 +39,8 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -142,6 +144,39 @@ public class TestMySqlDebeziumAvroPayload {
     assertThrows(HoodieDebeziumAvroPayloadException.class,
         () -> payload.combineAndGetUpdateValue(existingRecord, avroSchema),
         "should have thrown because event seq value of the incoming record is null");
+  }
+
+  @Test
+  public void testNullOrderingValueIsOrderedOldest() throws IOException {
+    // A row written before _event_seq joined the schema reads it back as null.
+    MySqlDebeziumAvroPayload payload = new MySqlDebeziumAvroPayload(createRecord(5, null, null), null);
+
+    assertEquals(Long.MIN_VALUE + "." + Long.MIN_VALUE, payload.getOrderingValue());
+    IndexedRecord insertValue = payload.getInsertValue(avroSchema).get();
+    assertEquals(5, (int) insertValue.get(0));
+    assertNull(insertValue.get(1));
+    assertNull(insertValue.get(2));
+  }
+
+  @Test
+  public void testMergeOverStoredRecordWithNullSeq() throws IOException {
+    // The merged read handle builds the stored row's payload first, passing its null seq as the ordering value.
+    MySqlDebeziumAvroPayload storedPayload = new MySqlDebeziumAvroPayload(createRecord(5, null, null), null);
+    IndexedRecord storedRecord = storedPayload.getInsertValue(avroSchema).get();
+    MySqlDebeziumAvroPayload incomingPayload = new MySqlDebeziumAvroPayload(createRecord(5, Operation.UPDATE, "00001.111"), "00001.111");
+
+    Option<IndexedRecord> merged = incomingPayload.combineAndGetUpdateValue(storedRecord, avroSchema, new Properties());
+
+    validateRecord(merged, 5, Operation.UPDATE, "00001.111");
+  }
+
+  @Test
+  public void testPreCombineKeepsRealSeqOverNullSeq() {
+    MySqlDebeziumAvroPayload legacyPayload = new MySqlDebeziumAvroPayload(createRecord(5, null, null), null);
+    MySqlDebeziumAvroPayload realPayload = new MySqlDebeziumAvroPayload(createRecord(5, Operation.UPDATE, "00000.4"), "00000.4");
+
+    assertSame(realPayload, realPayload.preCombine(legacyPayload, avroSchema, new Properties()));
+    assertSame(realPayload, legacyPayload.preCombine(realPayload, avroSchema, new Properties()));
   }
 
   @ParameterizedTest

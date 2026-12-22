@@ -51,8 +51,13 @@ public class PostgresDebeziumAvroPayload extends AbstractDebeziumAvroPayload {
 
   public static final String DEBEZIUM_TOASTED_VALUE = "__debezium_unavailable_value";
 
+  // A Long, not "": preCombine compares it against real LSNs (longs).
+  private static final Long MISSING_ORDERING_VALUE = Long.MIN_VALUE;
+
   public PostgresDebeziumAvroPayload(GenericRecord record, Comparable orderingVal) {
-    super(record, orderingVal);
+    // Rows written without _event_lsn read it back as null; order them oldest, as shouldPickCurrentRecord
+    // already does, instead of failing BaseAvroPayload's null check on every merge that reads them.
+    super(record, orderingVal == null ? MISSING_ORDERING_VALUE : orderingVal);
   }
 
   public PostgresDebeziumAvroPayload(Option<GenericRecord> record) {

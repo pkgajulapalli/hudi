@@ -49,6 +49,7 @@ import static org.apache.hudi.common.util.StringUtils.getUTF8Bytes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -160,6 +161,39 @@ public class TestPostgresDebeziumAvroPayload {
     assertThrows(HoodieDebeziumAvroPayloadException.class,
         () -> payload.combineAndGetUpdateValue(existingRecord, avroSchema),
         "should have thrown because LSN value of the incoming record is null");
+  }
+
+  @Test
+  public void testNullOrderingValueIsOrderedOldest() throws IOException {
+    // A row written before _event_lsn joined the schema reads it back as null.
+    PostgresDebeziumAvroPayload payload = new PostgresDebeziumAvroPayload(createRecord(5, null, null), null);
+
+    assertEquals(Long.MIN_VALUE, payload.getOrderingValue());
+    IndexedRecord insertValue = payload.getInsertValue(avroSchema).get();
+    assertEquals(5, (int) insertValue.get(0));
+    assertNull(insertValue.get(1));
+    assertNull(insertValue.get(2));
+  }
+
+  @Test
+  public void testMergeOverStoredRecordWithNullLsn() throws IOException {
+    // The merged read handle builds the stored row's payload first, passing its null LSN as the ordering value.
+    PostgresDebeziumAvroPayload storedPayload = new PostgresDebeziumAvroPayload(createRecord(5, null, null), null);
+    IndexedRecord storedRecord = storedPayload.getInsertValue(avroSchema).get();
+    PostgresDebeziumAvroPayload incomingPayload = new PostgresDebeziumAvroPayload(createRecord(5, Operation.UPDATE, 100L), 100L);
+
+    Option<IndexedRecord> merged = incomingPayload.combineAndGetUpdateValue(storedRecord, avroSchema, new Properties());
+
+    validateRecord(merged, 5, Operation.UPDATE, 100L);
+  }
+
+  @Test
+  public void testPreCombineKeepsRealLsnOverNullLsn() {
+    PostgresDebeziumAvroPayload legacyPayload = new PostgresDebeziumAvroPayload(createRecord(5, null, null), null);
+    PostgresDebeziumAvroPayload realPayload = new PostgresDebeziumAvroPayload(createRecord(5, Operation.UPDATE, 100L), 100L);
+
+    assertSame(realPayload, realPayload.preCombine(legacyPayload, avroSchema, new Properties()));
+    assertSame(realPayload, legacyPayload.preCombine(realPayload, avroSchema, new Properties()));
   }
 
   /**

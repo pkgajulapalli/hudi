@@ -51,8 +51,13 @@ public class MySqlDebeziumAvroPayload extends AbstractDebeziumAvroPayload {
 
   public static final String ORDERING_FIELDS = FLATTENED_FILE_COL_NAME + "," + FLATTENED_POS_COL_NAME;
 
+  // Lowest "file.pos" isCurrentSeqLatest can parse; "" would fail Long.parseLong.
+  private static final String MISSING_ORDERING_VALUE = Long.MIN_VALUE + "." + Long.MIN_VALUE;
+
   public MySqlDebeziumAvroPayload(GenericRecord record, Comparable orderingVal) {
-    super(record, orderingVal);
+    // Rows written without _event_seq read it back as null; order them oldest, as shouldPickCurrentRecord
+    // already does, instead of failing BaseAvroPayload's null check on every merge that reads them.
+    super(record, orderingVal == null ? MISSING_ORDERING_VALUE : orderingVal);
   }
 
   public MySqlDebeziumAvroPayload(Option<GenericRecord> record) {
